@@ -1,0 +1,4 @@
+aiohttp>=3.9.0
+bleak>=0.21.0
+numpy>=1.26.0
+opencv-python>=4.8.0
