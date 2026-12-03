@@ -69,14 +69,15 @@ All `.stl` files are under 2 MB and support GitHub's built-in interactive 3D vie
 
 ---
 
-## Raspberry Pi 4 Setup
+## Raspberry Pi 4 Setup (No Virtual Environment Required)
 
-1. **Clone the repository and install Python dependencies:**
+1. **Clone the repository and install Python dependencies system-wide:**
    ```bash
    git clone https://github.com/GPP010/Darwin-Robot.git
    cd Darwin-Robot
-   pip install -r requirements.txt
+   sudo apt update && sudo apt install -y python3-aiohttp python3-opencv python3-numpy python3-bleak
    ```
+   *(Alternatively, using pip directly without a venv: `pip3 install --break-system-packages -r requirements.txt`)*
 
 2. **Configure environment variables:**
    ```bash
