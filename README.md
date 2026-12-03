@@ -1,45 +1,45 @@
 # Darwin-Robot (mBot + Raspberry Pi 4)
 
-Proyecto de robótica autónoma y teleoperación basado en **Makeblock mBot (BLE)** y **Raspberry Pi 4**, con interfaz web en tiempo real, visión por ordenador, seguimiento facial autónomo con navegación por ultrasonidos y piezas 3D personalizadas.
+Autonomous robotics and teleoperation project built with a **Makeblock mBot (BLE)** and a **Raspberry Pi 4**, featuring a real-time web interface, computer vision, autonomous ultrasonic navigation with target face tracking, and custom 3D-printable hardware.
 
 ---
 
-## Estructura del proyecto
+## Project Structure
 
 ```text
-darwin-robot/
+Darwin-Robot/
 ├── README.md
 ├── .gitignore
 ├── .env.example
 ├── requirements.txt
 ├── robot/
-│   ├── mbot.py                  # Teleoperación web, IA híbrida (Gemini/local) y voz (Whisper + Piper)
-│   └── mbot_recognition.py      # Navegación autónoma por ultrasonidos + seguimiento facial objetivo
+│   ├── mbot.py                  # Web teleoperation, hybrid AI (Gemini/local), and voice (Whisper + Piper)
+│   └── mbot_recognition.py      # Autonomous ultrasonic navigation + target face tracking
 └── hardware-3d/
-    ├── brazo-robotico/          # Brazo robótico y pinza (6 piezas .stl + placa completa + .blend)
-    └── chasis-mbot/             # Chasis ExoRack para mBot/mCore con soporte de altavoz y brazo (.stl + .blend)
+    ├── robotic-arm/             # Robotic arm and claw (6 .stl parts + full plate + .blend)
+    └── mbot-chassis/            # Custom ExoRack chassis for mBot/mCore with speaker & arm mount (.stl + .blend)
 ```
 
 ---
 
-## Modos de software (`robot/`)
+## Software Modes (`robot/`)
 
-### 1. Navegación autónoma por ultrasonidos + Reconocimiento facial (`mbot_recognition.py`)
-- Sube la foto de una persona objetivo desde la interfaz web (o con `--photo`).
-- **Exploración autónoma con ultrasonidos:** navega por la habitación filtrando ruido (mediana), esquivando obstáculos con escaneo izquierda/derecha, detectando callejones sin salida y evitando atascos.
-- **Seguimiento facial:** cuando la cámara (OpenCV **YuNet + SFace**) reconoce a la persona objetivo, se alinea y conduce hacia ella rodeando obstáculos intermedios hasta detenerse a la distancia configurada.
+### 1. Autonomous Ultrasonic Navigation + Face Tracking (`mbot_recognition.py`)
+- Upload a photo of a target person from the web UI (or pass `--photo`).
+- **Autonomous ultrasonic exploration:** navigates the room using a median-filtered ultrasonic sensor, scanning left/right to pick the clearest path, detecting dead ends, and recovering from stalls.
+- **Target face tracking:** when the USB camera (OpenCV **YuNet + SFace**) recognizes the target person, the robot aligns and drives toward them—routing around intermediate obstacles if needed—and stops at the configured distance.
 
 ```bash
 cd robot
 python3 mbot_recognition.py
 ```
 
-Opciones útiles:
-- `--photo ruta/foto.jpg --auto` para cargar una foto e iniciar en automático al arrancar.
-- `--no-ble` para probar cámara y reconocimiento facial sin conectar el mBot.
+Useful flags:
+- `--photo path/to/photo.jpg --auto` to load a target photo and start autonomous mode immediately.
+- `--no-ble` to test camera and face recognition without connecting to the mBot.
 
-### 2. Teleoperación + Asistente de voz e IA (`mbot.py`)
-- Panel web completo para control manual del mBot por BLE, streaming de vídeo MJPEG, grabación MP4, STT local (`whisper.cpp`), TTS local (`piper`) e IA híbrida.
+### 2. Teleoperation + Voice & AI Assistant (`mbot.py`)
+- Full web dashboard for manual BLE control, live MJPEG video streaming, MP4 recording, local STT (`whisper.cpp`), local TTS (`piper`), and hybrid AI.
 
 ```bash
 cd robot
@@ -48,43 +48,43 @@ python3 mbot.py
 
 ---
 
-## Piezas 3D (`hardware-3d/`)
+## 3D Hardware (`hardware-3d/`)
 
-Todos los archivos `.stl` pesan menos de 2 MB y se pueden previsualizar directamente en 3D desde GitHub:
+All `.stl` files are under 2 MB and support GitHub's built-in interactive 3D viewer:
 
-- **`hardware-3d/brazo-robotico/`**
+- **`hardware-3d/robotic-arm/`**
   - `1_P1_Base_Pedestal.stl`
   - `2_P2_Turret_Shoulder.stl`
   - `3_P3_Biceps_Frame.stl`
   - `4_P4_Forearm_Wrist.stl`
   - `5_P5_Claw_Jaw_Left.stl`
   - `6_P6_Claw_Jaw_Right.stl`
-  - `Full_Plate_All_6_Parts.stl` (bandeja completa)
-  - `robotic_claw_arm.blend` (archivo fuente Blender)
-- **`hardware-3d/chasis-mbot/`**
-  - `1_Chasis_Unibody_Completo_con_Altavoz_y_Brazo.stl`
-  - `2_Collarin_Inferior_Encaje_mCore_SinSoportes.stl`
-  - `Bandeja_Completa_2Piezas_220x220.stl`
-  - `mBot_Chasis_ExoRack.blend` (archivo fuente Blender)
+  - `Full_Plate_All_6_Parts.stl`
+  - `robotic_claw_arm.blend` (Blender source file)
+- **`hardware-3d/mbot-chassis/`**
+  - `1_Unibody_Chassis_with_Speaker_and_Arm.stl`
+  - `2_Lower_Collar_mCore_Mount_NoSupports.stl`
+  - `Full_Plate_2Parts_220x220.stl`
+  - `mBot_Chassis_ExoRack.blend` (Blender source file)
 
 ---
 
-## Instalación en Raspberry Pi 4
+## Raspberry Pi 4 Setup
 
-1. **Clonar el repositorio e instalar dependencias Python:**
+1. **Clone the repository and install Python dependencies:**
    ```bash
    git clone https://github.com/GPP010/Darwin-Robot.git
    cd Darwin-Robot
    pip install -r requirements.txt
    ```
 
-2. **Configurar variables de entorno:**
+2. **Configure environment variables:**
    ```bash
    cp .env.example robot/.env
-   # Edita robot/.env con la MAC BLE de tu mBot (y tu GEMINI_API_KEY si usas mbot.py)
+   # Edit robot/.env with your mBot BLE MAC address (and GEMINI_API_KEY if using mbot.py)
    ```
 
-3. **Descargar modelos ONNX de reconocimiento facial (para `mbot_recognition.py`):**
+3. **Download the ONNX face recognition models (for `mbot_recognition.py`):**
    ```bash
    mkdir -p robot/models
    curl -fSL -o robot/models/face_detection_yunet_2023mar.onnx \
@@ -93,6 +93,6 @@ Todos los archivos `.stl` pesan menos de 2 MB y se pueden previsualizar directam
      https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
    ```
 
-4. **Abrir la interfaz web:**
-   Con el script en marcha, entra desde cualquier dispositivo en la misma red a:
+4. **Open the web interface:**
+   Once running, open from any device on the same network:
    `http://raspberrypi.local:8080`

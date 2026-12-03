@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Darwin-Robot • Navegación Autónoma Inteligente por Ultrasonidos + Reconocimiento Facial.
+Darwin-Robot • Autonomous Ultrasonic Navigation + Target Face Recognition.
 
-Sube la foto de una persona desde la web (o pásala con --photo):
-- El mBot navega y explora de forma totalmente autónoma usando SOLO el sensor ultrasónico
-  (filtro de mediana, escaneo izquierda/derecha para elegir el camino más libre,
-  detección de callejones sin salida / atascos y esquiva inteligente de obstáculos).
-- Cuando la cámara reconoce a la persona objetivo, se alinea y conduce hasta llegar a ella
-  (esquivando obstáculos intermedios si la cara aún está lejos) y se detiene al alcanzarla.
+Upload a photo of a target person from the web UI (or pass --photo):
+- The mBot autonomously explores using ONLY the ultrasonic sensor
+  (median filtering, left/right scanning to choose the clearest path,
+  dead-end/stall detection, and smart obstacle avoidance).
+- When the camera recognizes the target person, it aligns and drives toward them
+  (routing around intermediate obstacles if the face is still far away) and stops upon arrival.
 """
 
 import argparse
@@ -24,7 +24,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, List, Optional, Set, Tuple
 
 import cv2
 import numpy as np
@@ -32,7 +32,7 @@ from aiohttp import web
 from bleak import BleakClient
 
 # ==============================================================================
-# LOGGING Y CONFIGURACIÓN (.env + VARIABLES DE ENTORNO)
+# LOGGING & CONFIGURATION (.env + ENVIRONMENT VARIABLES)
 # ==============================================================================
 logging.basicConfig(
     level=logging.INFO,
@@ -59,7 +59,7 @@ def load_dotenv_file(path: str) -> None:
                 if key:
                     os.environ.setdefault(key, val)
     except Exception as exc:
-        log.warning("[Config] No se pudo leer %s: %s", path, exc)
+        log.warning("[Config] Could not read %s: %s", path, exc)
 
 
 load_dotenv_file(os.path.join(BASE_DIR, ".env"))
@@ -86,7 +86,7 @@ YUNET_MODEL = os.path.join(CFG.models_dir, "face_detection_yunet_2023mar.onnx")
 SFACE_MODEL = os.path.join(CFG.models_dir, "face_recognition_sface_2021dec.onnx")
 
 # ==============================================================================
-# PROTOCOLO MAKEBLOCK mBot (BLE 0xFF 0x55)
+# MAKEBLOCK mBot PROTOCOL (BLE 0xFF 0x55)
 # ==============================================================================
 IDX_ULTRASONIC = 0x15
 PORT_ULTRASONIC = 3
@@ -99,17 +99,17 @@ FORWARD_COMMANDS = {"forward", "forward_left", "forward_right"}
 
 
 def pkt_motors(left: int, right: int) -> bytes:
-    """Paquete Makeblock para los dos motores DC."""
+    """Build Makeblock packet for both DC motors."""
     return bytes([0xFF, 0x55, 0x07, 0x00, 0x02, 0x05]) + struct.pack("<hh", int(left), int(right))
 
 
 def pkt_read_sensor(idx: int, device_id: int, port: int) -> bytes:
-    """Paquete de lectura Makeblock: 0xFF 0x55 [len] [idx] [action=1] [dev] [port]."""
+    """Build Makeblock sensor read packet: 0xFF 0x55 [len] [idx] [action=1] [dev] [port]."""
     return bytes([0xFF, 0x55, 0x04, idx, 0x01, device_id, port])
 
 
 def calculate_motors(cmd: str, speed) -> Tuple[int, int]:
-    """Calcula potencias individuales de ruedas según dirección y velocidad (200-255)."""
+    """Compute left/right wheel PWM values based on command and speed (200-255)."""
     try:
         spd = max(200, min(255, int(speed)))
     except (TypeError, ValueError):
@@ -140,7 +140,7 @@ def calculate_motors(cmd: str, speed) -> Tuple[int, int]:
 
 
 # ==============================================================================
-# DRIVER BLE mBot (CON FILTRO ULTRASÓNICO, WATCHDOG Y FRENO DE EMERGENCIA)
+# mBot BLE DRIVER (ULTRASONIC MEDIAN FILTER, WATCHDOG & EMERGENCY BRAKE)
 # ==============================================================================
 class MbotDriver:
     def __init__(self, mac: str, char_uuid: str, watchdog_timeout: float = 1.5, hard_stop_cm: float = 14.0):
@@ -160,10 +160,9 @@ class MbotDriver:
 
         self._dist_window: collections.deque = collections.deque(maxlen=3)
         self.raw_distance = 999.0
-        self.distance = 999.0  # Mediana filtrada (evita picos de ruido)
+        self.distance = 999.0  # Median-filtered distance
         self.last_distance_time = 0.0
 
-        # Freno de emergencia físico para impedir colisiones aunque el bucle tarde
         self.proximity_alert_enabled = True
         self.proximity_threshold = hard_stop_cm
         self.proximity_alert = False
@@ -190,17 +189,17 @@ class MbotDriver:
     async def run_loop(self) -> None:
         while not self._stop_requested:
             try:
-                log.info("[Bluetooth] Conectando a mBot (%s)...", self.mac)
+                log.info("[Bluetooth] Connecting to mBot (%s)...", self.mac)
                 async with BleakClient(self.mac, timeout=10.0) as client:
                     self.client = client
                     self.connected = True
-                    log.info("[Bluetooth] ¡Conectado al mBot con éxito!")
+                    log.info("[Bluetooth] Connected to mBot successfully!")
 
                     try:
                         await self.client.start_notify(self.char, self._on_ble_data)
-                        log.info("[Bluetooth] Sensor ultrasónico ACTIVADO.")
+                        log.info("[Bluetooth] Ultrasonic sensor notifications ENABLED.")
                     except Exception as exc:
-                        log.warning("[Bluetooth] Aviso suscripción notify: %s", exc)
+                        log.warning("[Bluetooth] Notify subscription warning: %s", exc)
 
                     await self._write_raw(pkt_motors(0, 0))
                     sensor_task = asyncio.create_task(self._poll_sensors_loop())
@@ -232,7 +231,7 @@ class MbotDriver:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                log.warning("[Bluetooth] Desconexión (%s). Reintentando en 3s...", exc)
+                log.warning("[Bluetooth] Disconnected (%s). Retrying in 3s...", exc)
                 self._reset_state()
                 if not self._stop_requested:
                     await asyncio.sleep(3)
@@ -263,7 +262,7 @@ class MbotDriver:
                 await asyncio.sleep(0.25)
                 if self.current_cmd != "stop":
                     if (time.monotonic() - self.last_motion_time) > self.watchdog_timeout:
-                        log.warning("[Seguridad] Watchdog: sin señal activa, motores detenidos.")
+                        log.warning("[Safety] Watchdog: no active signal, stopping motors.")
                         await self.send("stop")
             except asyncio.CancelledError:
                 break
@@ -337,14 +336,14 @@ class MbotDriver:
 
 
 # ==============================================================================
-# MOTOR DE RECONOCIMIENTO FACIAL (YuNet + SFace EN OpenCV)
+# FACE RECOGNITION ENGINE (OpenCV YuNet + SFace)
 # ==============================================================================
 class TargetFaceEngine:
     def __init__(self, yunet_path: str, sface_path: str, target_dir: str):
         if not os.path.isfile(yunet_path) or not os.path.isfile(sface_path):
             raise FileNotFoundError(
-                f"Faltan los modelos ONNX en {os.path.dirname(yunet_path)} "
-                "(face_detection_yunet_2023mar.onnx y face_recognition_sface_2021dec.onnx)."
+                f"Missing ONNX models in {os.path.dirname(yunet_path)} "
+                "(face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx)."
             )
 
         self.target_dir = target_dir
@@ -393,12 +392,12 @@ class TargetFaceEngine:
                     preview = fh.read()
             with self._target_lock:
                 self._target_feature = feat
-                self._target_name = meta.get("name", "Objetivo")
+                self._target_name = meta.get("name", "Target")
                 self._target_updated_at = meta.get("updated_at")
                 self._target_preview_bytes = preview
-            log.info("[FaceEngine] Objetivo restaurado desde disco: %s", self._target_name)
+            log.info("[FaceEngine] Restored target from disk: %s", self._target_name)
         except Exception as exc:
-            log.warning("[FaceEngine] No se pudo restaurar el objetivo previo: %s", exc)
+            log.warning("[FaceEngine] Could not restore previous target: %s", exc)
 
     def has_target(self) -> bool:
         with self._target_lock:
@@ -429,19 +428,19 @@ class TargetFaceEngine:
                     os.remove(p)
             except OSError:
                 pass
-        log.info("[FaceEngine] Cara objetivo eliminada.")
+        log.info("[FaceEngine] Target face cleared.")
 
-    def set_target_from_bytes(self, raw_bytes: bytes, label: str = "Objetivo") -> dict:
+    def set_target_from_bytes(self, raw_bytes: bytes, label: str = "Target") -> dict:
         arr = np.frombuffer(raw_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None or img.size == 0:
-            raise ValueError("El archivo subido no es una imagen válida (JPG/PNG/WEBP).")
+            raise ValueError("Uploaded file is not a valid image (JPG/PNG/WEBP).")
         return self._register_target_image(img, label)
 
     def set_target_from_path(self, path: str, label: Optional[str] = None) -> dict:
         img = cv2.imread(path)
         if img is None or img.size == 0:
-            raise ValueError(f"No se pudo leer la imagen: {path}")
+            raise ValueError(f"Could not read image: {path}")
         if not label:
             label = os.path.splitext(os.path.basename(path))[0]
         return self._register_target_image(img, label)
@@ -454,7 +453,7 @@ class TargetFaceEngine:
             self._upload_detector.setInputSize((w, h))
             _, faces = self._upload_detector.detect(img)
             if faces is None or len(faces) == 0:
-                raise ValueError("No se detectó ninguna cara clara en la foto subida. Prueba con otra foto frontal.")
+                raise ValueError("No clear face detected in the uploaded photo. Try a frontal photo.")
 
             scores = faces[:, -1]
             areas = np.maximum(1.0, faces[:, 2] * faces[:, 3])
@@ -477,7 +476,7 @@ class TargetFaceEngine:
         ok, enc = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
         preview_bytes = enc.tobytes() if ok else None
 
-        clean_name = (label or "Objetivo").strip()[:48] or "Objetivo"
+        clean_name = (label or "Target").strip()[:48] or "Target"
         ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         with self._target_lock:
@@ -494,9 +493,9 @@ class TargetFaceEngine:
                 with open(self.preview_path, "wb") as fh:
                     fh.write(preview_bytes)
         except Exception as exc:
-            log.warning("[FaceEngine] No se pudo guardar en disco el objetivo: %s", exc)
+            log.warning("[FaceEngine] Could not save target to disk: %s", exc)
 
-        log.info("[FaceEngine] Nueva cara objetivo cargada: '%s' (caras detectadas=%d)", clean_name, len(faces))
+        log.info("[FaceEngine] New target face loaded: '%s' (faces=%d)", clean_name, len(faces))
         return {
             "loaded": True,
             "name": clean_name,
@@ -540,7 +539,7 @@ class TargetFaceEngine:
                     "det_conf": det_conf,
                     "score": score,
                     "is_target": False,
-                    "label": target_name or "Objetivo",
+                    "label": target_name or "Target",
                     "cx": x + fw / 2.0,
                     "cy": y + fh / 2.0,
                     "w": fw,
@@ -561,7 +560,7 @@ class TargetFaceEngine:
 
 
 # ==============================================================================
-# CÁMARA V4L2 + HILO DE VISIÓN CON OVERLAY HUD EN VIVO
+# V4L2 CAMERA + LIVE VISION HUD THREAD
 # ==============================================================================
 class VisionCamera:
     def __init__(self, engine: TargetFaceEngine, preferred_device: int = 0):
@@ -569,7 +568,7 @@ class VisionCamera:
         self.device = preferred_device
 
         self.frame_lock = threading.Lock()
-        self.last_raw_frame = self._make_placeholder_img("INICIANDO CAMARA...")
+        self.last_raw_frame = self._make_placeholder_img("STARTING CAMERA...")
         _, jpeg = cv2.imencode(".jpg", self.last_raw_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
         self.last_jpeg = jpeg.tobytes()
         self.frame_seq = 0
@@ -585,7 +584,7 @@ class VisionCamera:
         self.vision_fps: float = 0.0
         self.frame_shape: Tuple[int, int] = (480, 640)
 
-        self.hud_state: str = "PAUSA"
+        self.hud_state: str = "PAUSED"
         self.hud_cmd: str = "stop"
         self.hud_distance: float = 999.0
         self.hud_sonar_note: str = ""
@@ -682,7 +681,7 @@ class VisionCamera:
                     for _ in range(5):
                         ret, frame = cap.read()
                         if ret and frame is not None and frame.size > 0:
-                            log.info("[Cámara] Conectada en /dev/video%d", dev)
+                            log.info("[Camera] Connected on /dev/video%d", dev)
                             self.device = dev
                             return cap
                         time.sleep(0.04)
@@ -717,14 +716,13 @@ class VisionCamera:
                 cv2.circle(out, (fcx, fcy), 5, color, -1)
             else:
                 color = (0, 165, 255)
-                label = f"Otra ({score:.2f})" if self.engine.has_target() else "Cara"
+                label = f"Other ({score:.2f})" if self.engine.has_target() else "Face"
                 cv2.rectangle(out, (x, y), (x + fw, y + fh), color, 1)
 
             ty = max(22, y - 8)
             cv2.putText(out, label, (x, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(out, label, (x, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color, 1, cv2.LINE_AA)
 
-        # Barra superior HUD
         overlay = out.copy()
         cv2.rectangle(overlay, (0, 0), (w, 34), (10, 14, 22), -1)
         if self.hud_sonar_note:
@@ -732,7 +730,7 @@ class VisionCamera:
         cv2.addWeighted(overlay, 0.72, out, 0.28, 0, out)
 
         dist_str = f"{self.hud_distance:.0f}cm" if self.hud_distance < 400 else "--cm"
-        hud_line = f"{self.hud_state} | CMD:{self.hud_cmd.upper()} | SONAR:{dist_str} | IA:{fps:.1f}fps"
+        hud_line = f"{self.hud_state} | CMD:{self.hud_cmd.upper()} | SONAR:{dist_str} | AI:{fps:.1f}fps"
         cv2.putText(out, hud_line, (10, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 240, 255), 1, cv2.LINE_AA)
         if self.hud_sonar_note:
             cv2.putText(out, self.hud_sonar_note, (10, h - 9), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (88, 255, 160), 1, cv2.LINE_AA)
@@ -774,7 +772,7 @@ class VisionCamera:
                         time.sleep(0.03)
                 else:
                     if not placeholder_published:
-                        raw_ph = self._make_placeholder_img("ESPERANDO CAMARA USB...")
+                        raw_ph = self._make_placeholder_img("WAITING FOR USB CAMERA...")
                         with self.frame_lock:
                             self.last_raw_frame = raw_ph
                         _, jpeg = cv2.imencode(".jpg", raw_ph, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
@@ -816,7 +814,7 @@ class VisionCamera:
                     self.vision_fps = round(fps_smooth, 1)
                     self.frame_shape = frame.shape[:2]
             except Exception as exc:
-                log.warning("[Visión] Error analizando frame: %s", exc)
+                log.warning("[Vision] Frame analysis error: %s", exc)
                 time.sleep(0.2)
 
             time.sleep(0.02)
@@ -833,54 +831,24 @@ class VisionCamera:
 
 
 # ==============================================================================
-# NAVEGADOR AUTÓNOMO INTELIGENTE POR ULTRASONIDOS + BÚSQUEDA DE CARA OBJETIVO
+# AUTONOMOUS ULTRASONIC NAVIGATOR + TARGET FACE TRACKING
 # ==============================================================================
 class UltrasonicAutonomousNavigator:
-    """
-    Sistema autónomo que navega usando SOLO el sensor ultrasónico para conducir y esquivar,
-    mientras la cámara detecta continuamente si aparece la cara objetivo:
-
-    1. EXPLORANDO (sin objetivo a la vista):
-       - Avanza libremente por la habitación mientras el sonar esté despejado.
-       - Reduce velocidad al acercarse a un obstáculo (zona de precaución).
-       - Cada pocos segundos hace una breve pausa de barrido (izq/der) para capturar frames
-         nítidos buscando la cara objetivo sin desenfoque de movimiento.
-       - Si el sonar detecta un obstáculo (<= evade_distance_cm): entra en ESQUIVANDO.
-
-    2. ESQUIVANDO (escaneo inteligente con ultrasonidos):
-       - Si está muy cerca (< 16 cm), retrocede brevemente para tener margen de giro.
-       - Gira un poco a la izquierda, mide distancia (sonar_left), gira a la derecha y mide
-         distancia (sonar_right).
-       - Si ambos lados están bloqueados (callejón / esquina) o lleva demasiadas evasiones
-         seguidas (anti-atasco): retrocede y da media vuelta (~180°).
-       - Si no, elige automáticamente el lado con más espacio libre y continúa explorando.
-       - Si durante el escaneo aparece la cara objetivo, aborta la esquiva y va a por ella.
-
-    3. SIGUIENDO / ESQUIVANDO HACIA OBJETIVO (cara objetivo reconocida):
-       - Alinea y conduce hacia la cara objetivo.
-       - Si la cara está aún lejos (pequeña) pero hay un obstáculo delante (ej. una silla),
-         esquiva el obstáculo con ultrasonidos y luego retoma la persecución.
-       - Cuando llega a stop_distance_cm con la cara cerca (o cara grande en encuadre),
-         se detiene en OBJETIVO_ALCANZADO.
-    """
-
     def __init__(self, driver: MbotDriver, camera: VisionCamera, engine: TargetFaceEngine):
         self.driver = driver
         self.camera = camera
         self.engine = engine
 
-        # Parámetros configurables desde la web
         self.enabled: bool = False
         self.speed: int = 212
         self.threshold: float = CFG.default_cosine_threshold
-        self.evade_distance_cm: float = 30.0     # Distancia a la que esquiva obstáculos explorando
-        self.stop_distance_cm: float = 24.0      # Distancia a la que se detiene frente al objetivo
-        self.target_face_ratio: float = 0.25     # Ancho relativo de la cara para considerar "llegado"
-        self.explore_mode: bool = True           # True = navega por la habitación con ultrasonidos
+        self.evade_distance_cm: float = 30.0
+        self.stop_distance_cm: float = 24.0
+        self.target_face_ratio: float = 0.25
+        self.explore_mode: bool = True
         self.mirror_x: bool = False
 
-        # Estado en tiempo real
-        self.state: str = "PAUSA"
+        self.state: str = "PAUSED"
         self.sonar_note: str = ""
         self.last_cmd: str = "stop"
         self.last_score: float = 0.0
@@ -893,10 +861,9 @@ class UltrasonicAutonomousNavigator:
         self._last_target_lost_at: float = 0.0
         self._recent_evasions: collections.deque = collections.deque(maxlen=6)
 
-        # Temporizadores de patrulla y barrido
         self._cruise_start: float = 0.0
-        self._sweep_interval_s: float = 4.2      # Cada ~4.2s de crucero despejado hace barrido visual
-        self._local_reacquire_s: float = 2.8     # Al perder al objetivo, escanea local antes de explorar
+        self._sweep_interval_s: float = 4.2
+        self._local_reacquire_s: float = 2.8
         self._last_dist_sample: float = 999.0
         self._stuck_since: float = 0.0
 
@@ -905,7 +872,7 @@ class UltrasonicAutonomousNavigator:
         self._stop_requested = False
 
         self.camera.threshold_getter = lambda: self.threshold
-        self.driver.proximity_threshold = 14.0  # Freno físico duro de emergencia
+        self.driver.proximity_threshold = 14.0
 
     def log_event(self, text: str, level: str = "info") -> None:
         entry = {
@@ -914,7 +881,7 @@ class UltrasonicAutonomousNavigator:
             "text": text,
         }
         self.events.append(entry)
-        log.info("[Autónomo] %s", text)
+        log.info("[Autonomous] %s", text)
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -934,12 +901,12 @@ class UltrasonicAutonomousNavigator:
 
     async def set_enabled(self, flag: bool) -> Tuple[bool, str]:
         if flag and not self.engine.has_target():
-            return False, "Primero sube una foto de la cara objetivo."
+            return False, "Upload a target face photo first."
         self.enabled = bool(flag)
         if not self.enabled:
-            self._set_state("PAUSA", "stop", "")
+            self._set_state("PAUSED", "stop", "")
             await self.driver.send("stop")
-            self.log_event("Navegación autónoma PAUSADA.", "warn")
+            self.log_event("Autonomous navigation PAUSED.", "warn")
         else:
             self._cruise_start = time.monotonic()
             self._recent_evasions.clear()
@@ -948,7 +915,7 @@ class UltrasonicAutonomousNavigator:
             self.last_scan_right = None
             name = self.engine.get_target_info()["name"]
             self.log_event(
-                f"Autónomo INICIADO: navegando por ultrasonidos para encontrar a '{name}'.",
+                f"Autonomous STARTED: navigating via ultrasonic to find '{name}'.",
                 "ok",
             )
         return True, "OK"
@@ -1050,11 +1017,6 @@ class UltrasonicAutonomousNavigator:
         abort_on_target: bool = True,
         abort_on_obstacle: bool = False,
     ) -> str:
-        """
-        Ejecuta una maniobra temporizada en pasos de 0.06s para poder reaccionar
-        al instante si aparece la cara objetivo, si se pausa, o si hay obstáculo.
-        Devuelve: 'done', 'target', 'obstacle', o 'paused'.
-        """
         deadline = time.monotonic() + duration_s
         while time.monotonic() < deadline:
             if self._stop_requested or not self.enabled:
@@ -1072,48 +1034,35 @@ class UltrasonicAutonomousNavigator:
             await asyncio.sleep(0.06)
         return "done"
 
-    async def _smart_ultrasonic_evade(self, reason: str = "Obstáculo") -> None:
-        """
-        Maniobra inteligente de evasión usando SOLO el sensor ultrasónico:
-        1. Retrocede si está demasiado pegado al obstáculo.
-        2. Escanea izquierda y derecha midiendo distancias reales con el sonar.
-        3. Detecta callejones sin salida / esquinas (ambos lados bloqueados o evasiones repetidas)
-           y sale con marcha atrás + giro 180°.
-        4. En caso normal, gira hacia el pasillo más despejado.
-        Si aparece la cara objetivo durante el escaneo, interrumpe y la sigue.
-        """
+    async def _smart_ultrasonic_evade(self, reason: str = "Obstacle") -> None:
         now = time.monotonic()
         self._recent_evasions.append(now)
-        # Contamos cuántas evasiones hubo en los últimos 10 segundos (anti-bucle en esquinas)
         recent_count = sum(1 for t in self._recent_evasions if (now - t) <= 10.0)
 
-        self._set_state("ESQUIVANDO", "stop", f"{reason} ({self.driver.distance:.0f}cm) • Escaneando...")
-        self.log_event(f"{reason} a {self.driver.distance:.0f} cm. Iniciando escaneo ultrasónico.", "warn")
+        self._set_state("AVOIDING", "stop", f"{reason} ({self.driver.distance:.0f}cm) • Scanning...")
+        self.log_event(f"{reason} at {self.driver.distance:.0f} cm. Starting ultrasonic scan.", "warn")
         await self._drive("stop")
         await asyncio.sleep(0.12)
 
-        # Paso 1: Si está muy pegado (< 18 cm) o atascado en bucle, retroceder primero
         if self.driver.distance <= 18.0 or recent_count >= 4:
             back_time = 0.55 if recent_count >= 4 else 0.35
-            self._set_state("RETROCEDIENDO", "back", "Separando de obstáculo...")
+            self._set_state("REVERSING", "back", "Backing away from obstacle...")
             res = await self._run_timed_move("back", back_time, speed=205, abort_on_target=False)
             await self._drive("stop")
             if res == "paused":
                 return
 
-        # Si detecta bucle en esquina (>= 4 evasiones en 10s), hacer escape de 180°
         if recent_count >= 4:
             self._recent_evasions.clear()
             turn_dir = "left" if self.last_seen_dir == "right" else "right"
-            self._set_state("ESCAPE_ESQUINA", turn_dir, "Anti-atasco: media vuelta 180°")
-            self.log_event("Patrón de esquina/atasco detectado. Ejecutando escape 180°.", "warn")
+            self._set_state("CORNER_ESCAPE", turn_dir, "Anti-stall: 180 deg turn")
+            self.log_event("Corner/stall pattern detected. Executing 180 deg escape.", "warn")
             await self._run_timed_move(turn_dir, 0.95, speed=215, abort_on_target=True)
             await self._drive("stop")
             self._cruise_start = time.monotonic()
             return
 
-        # Paso 2: Mirar a la IZQUIERDA (~45-55°) y medir con ultrasonidos
-        self._set_state("ESCANEANDO_IZQ", "left", "Sonar midiendo IZQUIERDA...")
+        self._set_state("SCAN_LEFT", "left", "Sonar measuring LEFT...")
         if await self._run_timed_move("left", 0.36, speed=210, abort_on_target=True) != "done":
             return
         if await self._run_timed_move("stop", 0.24, abort_on_target=True) != "done":
@@ -1121,8 +1070,7 @@ class UltrasonicAutonomousNavigator:
         dist_left = self.driver.distance
         self.last_scan_left = round(dist_left, 1)
 
-        # Paso 3: Mirar a la DERECHA (~90-110° desde izq) y medir con ultrasonidos
-        self._set_state("ESCANEANDO_DER", "right", f"IZQ:{dist_left:.0f}cm • Midiendo DERECHA...")
+        self._set_state("SCAN_RIGHT", "right", f"LEFT:{dist_left:.0f}cm • Measuring RIGHT...")
         if await self._run_timed_move("right", 0.72, speed=210, abort_on_target=True) != "done":
             return
         if await self._run_timed_move("stop", 0.24, abort_on_target=True) != "done":
@@ -1130,63 +1078,50 @@ class UltrasonicAutonomousNavigator:
         dist_right = self.driver.distance
         self.last_scan_right = round(dist_right, 1)
 
-        summary = f"Sonar IZQ:{dist_left:.0f}cm | DER:{dist_right:.0f}cm"
+        summary = f"Sonar L:{dist_left:.0f}cm | R:{dist_right:.0f}cm"
         dead_end_thr = self.evade_distance_cm + 6.0
 
-        # Paso 4: Decisión inteligente
         if dist_left < dead_end_thr and dist_right < dead_end_thr:
-            # Callejón sin salida: retroceder y girar ~180°
-            self._set_state("CALLEJON", "back", f"{summary} -> Callejón, saliendo")
-            self.log_event(f"{summary} -> Callejón sin salida. Retrocediendo y girando 180°.", "warn")
+            self._set_state("DEAD_END", "back", f"{summary} -> Dead end, backing out")
+            self.log_event(f"{summary} -> Dead end. Reversing and turning 180 deg.", "warn")
             if await self._run_timed_move("back", 0.50, speed=208, abort_on_target=False) == "paused":
                 return
             await self._run_timed_move("right", 0.70, speed=215, abort_on_target=True)
             await self._drive("stop")
         elif dist_left > dist_right + 5.0:
-            # La izquierda está más libre -> volver hacia la izquierda
-            self._set_state("GIRANDO_LIBRE", "left", f"{summary} -> Elige IZQUIERDA")
-            self.log_event(f"{summary} -> Camino más libre: IZQUIERDA.", "info")
+            self._set_state("TURN_CLEAR", "left", f"{summary} -> Choosing LEFT")
+            self.log_event(f"{summary} -> Clearest path: LEFT.", "info")
             await self._run_timed_move("left", 0.72, speed=210, abort_on_target=True)
             await self._drive("stop")
         else:
-            # La derecha está igual o más libre -> ya estamos mirando a la derecha
-            self._set_state("CAMINO_LIBRE", "stop", f"{summary} -> Elige DERECHA")
-            self.log_event(f"{summary} -> Camino más libre: DERECHA.", "info")
+            self._set_state("CLEAR_PATH", "stop", f"{summary} -> Choosing RIGHT")
+            self.log_event(f"{summary} -> Clearest path: RIGHT.", "info")
             await self._drive("stop")
 
         self._cruise_start = time.monotonic()
 
     async def _visual_room_sweep(self) -> None:
-        """
-        Breve barrido visual en pausa durante la exploración para buscar la cara objetivo
-        con frames nítidos a izquierda y derecha, y luego vuelve al rumbo despejado.
-        """
-        self._set_state("BARRIDO_VISUAL", "stop", "Escaneando entorno buscando cara objetivo...")
+        self._set_state("VISUAL_SWEEP", "stop", "Scanning surroundings for target face...")
         if await self._run_timed_move("stop", 0.25, abort_on_target=True) != "done":
             return
 
         first = self.last_seen_dir
         second = "right" if first == "left" else "left"
 
-        # Pequeño vistazo hacia un lado
         if await self._run_timed_move(first, 0.30, speed=205, abort_on_target=True) != "done":
             return
         if await self._run_timed_move("stop", 0.30, abort_on_target=True) != "done":
             return
         d_first = self.driver.distance
 
-        # Pequeño vistazo al otro lado
         if await self._run_timed_move(second, 0.60, speed=205, abort_on_target=True) != "done":
             return
         if await self._run_timed_move("stop", 0.30, abort_on_target=True) != "done":
             return
         d_second = self.driver.distance
 
-        # Volver al centro si está despejado, o quedarse en el lado más abierto
         if d_first > d_second + 15.0 and d_second < self.evade_distance_cm + 15.0:
             await self._run_timed_move(first, 0.55, speed=205, abort_on_target=True)
-        elif d_second < self.evade_distance_cm + 10.0:
-            await self._run_timed_move(first, 0.30, speed=205, abort_on_target=True)
         else:
             await self._run_timed_move(first, 0.30, speed=205, abort_on_target=True)
 
@@ -1201,23 +1136,20 @@ class UltrasonicAutonomousNavigator:
                 target, (frame_h, frame_w) = self._poll_target()
 
                 if not self.enabled:
-                    self._set_state("PAUSA", "stop", "")
+                    self._set_state("PAUSED", "stop", "")
                     await self._drive("stop")
                     await asyncio.sleep(0.12)
                     continue
 
                 if not self.engine.has_target():
                     self.enabled = False
-                    self._set_state("SIN_OBJETIVO", "stop", "Sube una foto objetivo")
+                    self._set_state("NO_TARGET", "stop", "Upload a target photo")
                     await self._drive("stop")
                     await asyncio.sleep(0.15)
                     continue
 
                 dist = self.driver.distance
 
-                # --------------------------------------------------------------
-                # MODO 1: CARA OBJETIVO DETECTADA -> IR HASTA ELLA CON SONAR
-                # --------------------------------------------------------------
                 if target is not None:
                     err_x = (target["cx"] - (frame_w / 2.0)) / max(1.0, frame_w / 2.0)
                     if self.mirror_x:
@@ -1226,8 +1158,6 @@ class UltrasonicAutonomousNavigator:
                     self.last_seen_dir = "left" if err_x < 0 else "right"
                     face_ratio = float(target["ratio"])
 
-                    # ¿Ya llegamos al objetivo?
-                    # (cara grande en cámara O sonar cerca con cara razonablemente cercana)
                     reached_by_face = face_ratio >= self.target_face_ratio
                     reached_by_sonar = (0.0 < dist <= self.stop_distance_cm) and (face_ratio >= 0.14)
                     obstacle_in_way = (0.0 < dist <= self.stop_distance_cm) and (face_ratio < 0.14)
@@ -1235,27 +1165,24 @@ class UltrasonicAutonomousNavigator:
                     if reached_by_face or reached_by_sonar:
                         if abs(err_x) > 0.30 and dist > 14.0:
                             cmd = "left" if err_x < 0 else "right"
-                            self._set_state("CENTRANDO", cmd, f"Objetivo cerca ({dist:.0f}cm) • Centrando")
+                            self._set_state("CENTERING", cmd, f"Target close ({dist:.0f}cm) • Centering")
                             await self._drive(cmd, speed=202)
                         else:
-                            self._set_state("OBJETIVO_ALCANZADO", "stop", f"¡Objetivo alcanzado a {dist:.0f}cm!")
+                            self._set_state("TARGET_REACHED", "stop", f"Target reached at {dist:.0f}cm!")
                             await self._drive("stop")
-                            if prev_state != "OBJETIVO_ALCANZADO":
+                            if prev_state != "TARGET_REACHED":
                                 self.log_event(
-                                    f"¡Objetivo '{target['label']}' alcanzado! (dist={dist:.0f}cm, sim={self.last_score:.2f})",
+                                    f"Target '{target['label']}' reached! (dist={dist:.0f}cm, sim={self.last_score:.2f})",
                                     "ok",
                                 )
                     elif obstacle_in_way:
-                        # La persona está lejos pero hay un obstáculo intermedio (silla/mesa) -> rodear con sonar
                         self.log_event(
-                            f"Obstáculo intermedio ({dist:.0f}cm) camino al objetivo. Rodeando con ultrasonidos.",
+                            f"Intermediate obstacle ({dist:.0f}cm) on path to target. Routing around with sonar.",
                             "warn",
                         )
-                        await self._smart_ultrasonic_evade(reason="Obstáculo hacia objetivo")
-                        # Tras elegir lado libre, avanzamos un poco para rebasar el obstáculo
+                        await self._smart_ultrasonic_evade(reason="Obstacle toward target")
                         await self._run_timed_move("forward", 0.55, speed=208, abort_on_target=False, abort_on_obstacle=True)
                     else:
-                        # Aproximación inteligente: reduce velocidad si el sonar indica cercanía
                         approach_spd = 200 if (0.0 < dist <= self.stop_distance_cm + 22.0) else self.speed
                         if abs(err_x) <= 0.18:
                             cmd = "forward"
@@ -1265,13 +1192,13 @@ class UltrasonicAutonomousNavigator:
                             cmd = "left" if err_x < 0 else "right"
 
                         self._set_state(
-                            "SIGUIENDO",
+                            "TRACKING",
                             cmd,
-                            f"Objetivo {target['label']} ({self.last_score:.2f}) • Sonar {dist:.0f}cm",
+                            f"Target {target['label']} ({self.last_score:.2f}) • Sonar {dist:.0f}cm",
                         )
-                        if prev_state != "SIGUIENDO":
+                        if prev_state != "TRACKING":
                             self.log_event(
-                                f"Objetivo detectado (sim={self.last_score:.2f}). Conduciendo hacia él.",
+                                f"Target detected (sim={self.last_score:.2f}). Driving toward target.",
                                 "ok",
                             )
                         await self._drive(cmd, speed=approach_spd)
@@ -1280,12 +1207,8 @@ class UltrasonicAutonomousNavigator:
                     await asyncio.sleep(0.08)
                     continue
 
-                # --------------------------------------------------------------
-                # MODO 2: SIN CARA OBJETIVO -> NAVEGACIÓN AUTÓNOMA POR ULTRASONIDOS
-                # --------------------------------------------------------------
-                # Si la acabamos de perder hace poco, intento rápido de giro local hacia last_seen_dir
                 if self._last_target_lost_at > 0 and (now - self._last_target_lost_at) < self._local_reacquire_s:
-                    self._set_state("REBUSCANDO", self.last_seen_dir, f"Buscando última dirección ({self.last_seen_dir})")
+                    self._set_state("REACQUIRING", self.last_seen_dir, f"Checking last direction ({self.last_seen_dir})")
                     res = await self._run_timed_move(self.last_seen_dir, 0.25, speed=206, abort_on_target=True)
                     if res == "done":
                         await self._run_timed_move("stop", 0.35, abort_on_target=True)
@@ -1293,28 +1216,24 @@ class UltrasonicAutonomousNavigator:
                     continue
 
                 if not self.explore_mode:
-                    # Solo rotar en el sitio si el usuario desactivó la exploración
-                    self._set_state("BUSCANDO_SITIO", self.last_seen_dir, "Girando en el sitio buscando objetivo")
+                    self._set_state("ROTATING", self.last_seen_dir, "Rotating in place looking for target")
                     if await self._run_timed_move(self.last_seen_dir, 0.28, speed=206, abort_on_target=True) == "done":
                         await self._run_timed_move("stop", 0.48, abort_on_target=True)
                     prev_state = self.state
                     continue
 
-                # Exploración autónoma por ultrasonidos:
-                # 1) ¿Obstáculo frontal detectado por el sonar? -> Evasión inteligente
                 if 0.0 < dist <= self.evade_distance_cm:
-                    await self._smart_ultrasonic_evade(reason="Obstáculo frontal")
+                    await self._smart_ultrasonic_evade(reason="Front obstacle")
                     prev_state = self.state
                     continue
 
-                # 2) Detección de atasco silencioso (ej. rueda trabada contra alfombra/pata)
                 if self.last_cmd == "forward" and dist < 120.0:
                     if abs(dist - self._last_dist_sample) < 1.2:
                         if self._stuck_since == 0.0:
                             self._stuck_since = now
                         elif (now - self._stuck_since) > 3.2:
                             self._stuck_since = 0.0
-                            await self._smart_ultrasonic_evade(reason="Posible atasco (distancia fija)")
+                            await self._smart_ultrasonic_evade(reason="Possible stall (constant distance)")
                             prev_state = self.state
                             continue
                     else:
@@ -1324,24 +1243,22 @@ class UltrasonicAutonomousNavigator:
                     self._stuck_since = 0.0
                     self._last_dist_sample = dist
 
-                # 3) Barrido visual periódico cada ~4.2s de avance para escanear la habitación
                 if (now - self._cruise_start) >= self._sweep_interval_s:
                     await self._visual_room_sweep()
                     prev_state = self.state
                     continue
 
-                # 4) Crucero despejado con velocidad adaptativa según distancia del sonar
                 caution_dist = self.evade_distance_cm + 18.0
                 if 0.0 < dist <= caution_dist:
                     cruise_spd = 200
-                    note = f"Zona precaución ({dist:.0f}cm) • Avanzando lento"
+                    note = f"Caution zone ({dist:.0f}cm) • Slowing down"
                 else:
                     cruise_spd = self.speed
-                    note = f"Camino despejado ({dist:.0f}cm) • Explorando"
+                    note = f"Path clear ({dist:.0f}cm) • Exploring"
 
-                self._set_state("EXPLORANDO", "forward", note)
-                if prev_state != "EXPLORANDO":
-                    self.log_event("Explorando habitación automáticamente con ultrasonidos.", "info")
+                self._set_state("EXPLORING", "forward", note)
+                if prev_state != "EXPLORING":
+                    self.log_event("Exploring room autonomously using ultrasonic sensor.", "info")
                 await self._drive("forward", speed=cruise_spd)
 
                 prev_state = self.state
@@ -1350,20 +1267,20 @@ class UltrasonicAutonomousNavigator:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                log.warning("[Autónomo] Error en bucle de navegación: %s", exc)
+                log.warning("[Autonomous] Navigation loop error: %s", exc)
                 await self._drive("stop")
                 await asyncio.sleep(0.25)
 
 
 # ==============================================================================
-# INTERFAZ WEB (ESTILO DARWIN-ROBOT + PANEL SONAR)
+# WEB INTERFACE (DARWIN-ROBOT STYLE + SONAR PANEL)
 # ==============================================================================
 HTML_CONTENT = """<!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Darwin-Robot • Autónomo Ultrasonidos + Cara</title>
+<title>Darwin-Robot • Ultrasonic Autonomous + Face Tracking</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
@@ -1528,106 +1445,106 @@ input[type=range] { width: 100%; accent-color: var(--cyan); }
     <h1>Darwin-Robot <span class="badge">SONAR AUTO + FACE</span></h1>
   </div>
   <div class="hdr-meta">
-    <span>BLE: <strong id="bleTxt">Desconectado</strong></span>
-    <span>IA: <strong id="fpsTxt">0.0 FPS</strong></span>
+    <span>BLE: <strong id="bleTxt">Disconnected</strong></span>
+    <span>AI: <strong id="fpsTxt">0.0 FPS</strong></span>
   </div>
 </header>
 
 <main>
   <section class="card">
     <div class="card-title">
-      <span>Cámara + Navegación Inteligente por Ultrasonidos</span>
-      <span id="stateBadge" class="badge">PAUSA</span>
+      <span>Live Camera + Smart Ultrasonic Navigation</span>
+      <span id="stateBadge" class="badge">PAUSED</span>
     </div>
     <div class="video-wrap">
-      <img id="videoStream" src="/video_feed" alt="Video mBot">
+      <img id="videoStream" src="/video_feed" alt="mBot Video">
     </div>
     <div class="stats-grid">
       <div class="stat">
-        <div class="stat-lbl">Estado</div>
-        <div id="stState" class="stat-val">PAUSA</div>
+        <div class="stat-lbl">State</div>
+        <div id="stState" class="stat-val">PAUSED</div>
       </div>
       <div class="stat">
-        <div class="stat-lbl">Movimiento</div>
+        <div class="stat-lbl">Command</div>
         <div id="stCmd" class="stat-val">STOP</div>
       </div>
       <div class="stat">
-        <div class="stat-lbl">Similitud</div>
+        <div class="stat-lbl">Similarity</div>
         <div id="stScore" class="stat-val">0.00</div>
       </div>
       <div class="stat">
-        <div class="stat-lbl">Ultrasonido</div>
+        <div class="stat-lbl">Ultrasonic</div>
         <div id="stDist" class="stat-val">-- cm</div>
       </div>
     </div>
     <div class="sonar-bar">
-      <span id="sonarNote" class="note">En espera.</span>
-      <span class="scans">Último escaneo: IZQ <strong id="scanL">--</strong> | DER <strong id="scanR">--</strong></span>
+      <span id="sonarNote" class="note">Standby.</span>
+      <span class="scans">Last scan: LEFT <strong id="scanL">--</strong> | RIGHT <strong id="scanR">--</strong></span>
     </div>
   </section>
 
   <section class="side-col">
     <div class="card">
       <div class="card-title">
-        <span>1. Cara Objetivo</span>
-        <button id="btnClearTarget" class="btn-ghost" onclick="clearTarget()">Borrar</button>
+        <span>1. Target Face</span>
+        <button id="btnClearTarget" class="btn-ghost" onclick="clearTarget()">Clear</button>
       </div>
       <div class="target-box">
-        <div id="targetThumb" class="target-thumb">Sin foto</div>
+        <div id="targetThumb" class="target-thumb">No photo</div>
         <div class="target-meta">
-          <div id="targetName" class="target-name">Ninguna cargada</div>
-          <div id="targetSub" class="target-sub">Sube una foto frontal de la persona a encontrar</div>
+          <div id="targetName" class="target-name">None loaded</div>
+          <div id="targetSub" class="target-sub">Upload a frontal photo of the person to find</div>
         </div>
       </div>
       <div class="name-row">
-        <input id="inputLabel" type="text" placeholder="Nombre opcional (ej. Gerard)">
+        <input id="inputLabel" type="text" placeholder="Optional name (e.g. Gerard)">
       </div>
       <label id="dropzone" class="dropzone">
         <input id="fileInput" type="file" accept="image/*">
-        <div><strong>Subir o arrastrar foto aquí</strong></div>
-        <div style="font-size:12px;color:var(--dim);margin-top:3px;">JPG, PNG o WEBP con una cara visible</div>
+        <div><strong>Upload or drag photo here</strong></div>
+        <div style="font-size:12px;color:var(--dim);margin-top:3px;">JPG, PNG or WEBP with a visible face</div>
       </label>
       <div id="uploadMsg" class="toast"></div>
     </div>
 
     <div class="card">
-      <div class="card-title"><span>2. Control Autónomo</span></div>
+      <div class="card-title"><span>2. Autonomous Control</span></div>
       <div class="btn-row">
-        <button id="btnAuto" class="btn-start" onclick="toggleAuto()">Iniciar Autónomo</button>
+        <button id="btnAuto" class="btn-start" onclick="toggleAuto()">Start Autonomous</button>
         <button class="btn-stop" onclick="emergencyStop()">STOP</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title"><span>3. Navegación Ultrasonidos</span></div>
+      <div class="card-title"><span>3. Ultrasonic Navigation</span></div>
       <div class="slider-group">
-        <div class="slider-head"><span>Velocidad motores</span><span id="valSpeed">212</span></div>
+        <div class="slider-head"><span>Motor speed</span><span id="valSpeed">212</span></div>
         <input id="rngSpeed" type="range" min="200" max="255" step="5" value="212" oninput="syncConfig()">
       </div>
       <div class="slider-group">
-        <div class="slider-head"><span>Esquivar obstáculos (cm)</span><span id="valEvade">30 cm</span></div>
+        <div class="slider-head"><span>Obstacle avoidance (cm)</span><span id="valEvade">30 cm</span></div>
         <input id="rngEvade" type="range" min="18" max="70" step="2" value="30" oninput="syncConfig()">
       </div>
       <div class="slider-group">
-        <div class="slider-head"><span>Parada ante objetivo (cm)</span><span id="valDist">24 cm</span></div>
+        <div class="slider-head"><span>Stop distance at target (cm)</span><span id="valDist">24 cm</span></div>
         <input id="rngDist" type="range" min="14" max="60" step="2" value="24" oninput="syncConfig()">
       </div>
       <div class="slider-group">
-        <div class="slider-head"><span>Umbral similitud (SFace)</span><span id="valThr">0.36</span></div>
+        <div class="slider-head"><span>Similarity threshold (SFace)</span><span id="valThr">0.36</span></div>
         <input id="rngThr" type="range" min="0.25" max="0.60" step="0.01" value="0.36" oninput="syncConfig()">
       </div>
       <label class="check-row">
         <input id="chkExplore" type="checkbox" checked onchange="syncConfig()">
-        <span>Conducir y explorar con ultrasonidos</span>
+        <span>Drive and explore using ultrasonic</span>
       </label>
       <label class="check-row">
         <input id="chkMirror" type="checkbox" onchange="syncConfig()">
-        <span>Invertir giro Izquierda / Derecha</span>
+        <span>Invert Left / Right steering</span>
       </label>
     </div>
 
     <div class="card">
-      <div class="card-title"><span>Registro</span></div>
+      <div class="card-title"><span>Event Log</span></div>
       <div id="logBox" class="log-box"></div>
     </div>
   </section>
@@ -1656,7 +1573,7 @@ fileInput.addEventListener("change", () => {
 async function uploadPhoto(file) {
   const msg = document.getElementById("uploadMsg");
   msg.style.color = "var(--cyan)";
-  msg.textContent = "Analizando rostro en la foto...";
+  msg.textContent = "Analyzing face in photo...";
   const fd = new FormData();
   fd.append("photo", file);
   const lbl = document.getElementById("inputLabel").value.trim();
@@ -1667,22 +1584,22 @@ async function uploadPhoto(file) {
     const data = await res.json();
     if (!res.ok) {
       msg.style.color = "var(--red)";
-      msg.textContent = data.error || "Error subiendo la foto";
+      msg.textContent = data.error || "Error uploading photo";
       return;
     }
     msg.style.color = "var(--green)";
-    msg.textContent = `Cara cargada: ${data.name}`;
+    msg.textContent = `Target loaded: ${data.name}`;
     document.getElementById("inputLabel").value = "";
     refreshStatus();
   } catch (err) {
     msg.style.color = "var(--red)";
-    msg.textContent = "Error de conexión subiendo la foto.";
+    msg.textContent = "Connection error while uploading photo.";
   }
 }
 
 async function clearTarget() {
   await fetch("/api/target", { method: "DELETE" });
-  document.getElementById("uploadMsg").textContent = "Objetivo eliminado.";
+  document.getElementById("uploadMsg").textContent = "Target cleared.";
   refreshStatus();
 }
 
@@ -1696,7 +1613,7 @@ async function toggleAuto() {
   if (!res.ok) {
     const msg = document.getElementById("uploadMsg");
     msg.style.color = "var(--amber)";
-    msg.textContent = data.error || "No se pudo iniciar.";
+    msg.textContent = data.error || "Could not start.";
   }
   refreshStatus();
 }
@@ -1738,16 +1655,16 @@ function applyStatus(st) {
   autoEnabled = !!st.enabled;
   const dot = document.getElementById("bleDot");
   dot.className = "dot" + (st.ble_connected ? " ok" : "");
-  document.getElementById("bleTxt").textContent = st.ble_connected ? "Conectado" : "Desconectado";
+  document.getElementById("bleTxt").textContent = st.ble_connected ? "Connected" : "Disconnected";
   document.getElementById("fpsTxt").textContent = `${(st.vision_fps || 0).toFixed(1)} FPS`;
 
   document.getElementById("stateBadge").textContent = st.state;
   const stEl = document.getElementById("stState");
   stEl.textContent = st.state;
   stEl.className = "stat-val " + (
-    st.state === "SIGUIENDO" || st.state === "OBJETIVO_ALCANZADO" ? "green" :
-    st.state === "ESQUIVANDO" || st.state === "CALLEJON" || st.state === "ESCAPE_ESQUINA" ? "red" :
-    st.state === "EXPLORANDO" || st.state === "BARRIDO_VISUAL" || st.state.startsWith("ESCANEANDO") ? "amber" : ""
+    st.state === "TRACKING" || st.state === "TARGET_REACHED" ? "green" :
+    st.state === "AVOIDING" || st.state === "DEAD_END" || st.state === "CORNER_ESCAPE" ? "red" :
+    st.state === "EXPLORING" || st.state === "VISUAL_SWEEP" || st.state.startsWith("SCAN_") ? "amber" : ""
   );
 
   document.getElementById("stCmd").textContent = (st.cmd || "stop").toUpperCase();
@@ -1759,28 +1676,28 @@ function applyStatus(st) {
   dEl.textContent = st.distance < 400 ? `${st.distance.toFixed(0)} cm` : "-- cm";
   dEl.className = "stat-val " + (st.proximity_alert ? "red" : "");
 
-  document.getElementById("sonarNote").textContent = st.sonar_note || "En espera.";
+  document.getElementById("sonarNote").textContent = st.sonar_note || "Standby.";
   document.getElementById("scanL").textContent = st.scan_left != null ? `${st.scan_left.toFixed(0)}cm` : "--";
   document.getElementById("scanR").textContent = st.scan_right != null ? `${st.scan_right.toFixed(0)}cm` : "--";
 
   const btnAuto = document.getElementById("btnAuto");
-  btnAuto.textContent = autoEnabled ? "Pausar Autónomo" : "Iniciar Autónomo";
+  btnAuto.textContent = autoEnabled ? "Pause Autonomous" : "Start Autonomous";
   btnAuto.className = "btn-start" + (autoEnabled ? " active" : "");
 
   const tgt = st.target || {};
   const thumb = document.getElementById("targetThumb");
   if (tgt.loaded) {
-    document.getElementById("targetName").textContent = tgt.name || "Objetivo";
-    document.getElementById("targetSub").textContent = "Cargado: " + (tgt.updated_at || "");
+    document.getElementById("targetName").textContent = tgt.name || "Target";
+    document.getElementById("targetSub").textContent = "Loaded: " + (tgt.updated_at || "");
     if (tgt.has_preview && lastPreviewTs !== (tgt.updated_at || "1")) {
       lastPreviewTs = tgt.updated_at || "1";
-      thumb.innerHTML = `<img src="/api/target/preview?t=${encodeURIComponent(lastPreviewTs)}" alt="Objetivo">`;
+      thumb.innerHTML = `<img src="/api/target/preview?t=${encodeURIComponent(lastPreviewTs)}" alt="Target">`;
     }
   } else {
     lastPreviewTs = "";
-    thumb.textContent = "Sin foto";
-    document.getElementById("targetName").textContent = "Ninguna cargada";
-    document.getElementById("targetSub").textContent = "Sube una foto frontal de la persona a encontrar";
+    thumb.textContent = "No photo";
+    document.getElementById("targetName").textContent = "None loaded";
+    document.getElementById("targetSub").textContent = "Upload a frontal photo of the person to find";
   }
 
   if (!configDirty && st.config) {
@@ -1800,7 +1717,7 @@ function applyStatus(st) {
   const lines = (st.events || []).slice().reverse().map(ev =>
     `<div class="log-line ${ev.level || ''}"><span class="t">[${ev.time}]</span>${ev.text}</div>`
   ).join("");
-  logBox.innerHTML = lines || '<div class="log-line"><span class="t">--:--:--</span>Listo.</div>';
+  logBox.innerHTML = lines || '<div class="log-line"><span class="t">--:--:--</span>Ready.</div>';
 }
 
 async function refreshStatus() {
@@ -1828,7 +1745,7 @@ connectWS();
 
 
 # ==============================================================================
-# SERVIDOR WEB aiohttp + SSL
+# aiohttp WEB SERVER + SSL
 # ==============================================================================
 def ensure_ssl_cert(cert_dir: str) -> Tuple[Optional[str], Optional[str]]:
     os.makedirs(cert_dir, exist_ok=True)
@@ -1844,7 +1761,7 @@ def ensure_ssl_cert(cert_dir: str) -> Tuple[Optional[str], Optional[str]]:
         try:
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as exc:
-            log.warning("[HTTPS] No se pudo generar certificado: %s", exc)
+            log.warning("[HTTPS] Could not generate SSL certificate: %s", exc)
             return None, None
     return cert_file, key_file
 
@@ -1909,7 +1826,7 @@ async def run_server(args: argparse.Namespace) -> None:
         try:
             reader = await request.multipart()
             photo_bytes: Optional[bytes] = None
-            filename = "Objetivo"
+            filename = "Target"
             custom_name = ""
 
             while True:
@@ -1927,42 +1844,42 @@ async def run_server(args: argparse.Namespace) -> None:
                             break
                         total += len(chunk)
                         if total > 15 * 1024 * 1024:
-                            return web.json_response({"error": "Imagen demasiado grande (máx 15 MB)."}, status=413)
+                            return web.json_response({"error": "Image too large (max 15 MB)."}, status=413)
                         chunks.append(chunk)
                     photo_bytes = b"".join(chunks)
                 elif part.name == "name":
                     custom_name = (await part.text()).strip()
 
             if not photo_bytes:
-                return web.json_response({"error": "No se recibió ninguna foto."}, status=400)
+                return web.json_response({"error": "No photo received."}, status=400)
 
             label = custom_name or filename
             info = await loop.run_in_executor(None, engine.set_target_from_bytes, photo_bytes, label)
-            navigator.log_event(f"Foto objetivo cargada: '{info['name']}'.", "ok")
+            navigator.log_event(f"Target photo loaded: '{info['name']}'.", "ok")
             return web.json_response(info)
         except ValueError as exc:
             return web.json_response({"error": str(exc)}, status=400)
         except Exception as exc:
-            log.exception("[API] Error procesando foto objetivo")
-            return web.json_response({"error": f"Error interno: {exc}"}, status=500)
+            log.exception("[API] Error processing target photo")
+            return web.json_response({"error": f"Internal error: {exc}"}, status=500)
 
     async def handle_delete_target(_request: web.Request) -> web.Response:
         await navigator.set_enabled(False)
         engine.clear_target()
-        navigator.log_event("Foto objetivo borrada.", "warn")
+        navigator.log_event("Target photo cleared.", "warn")
         return web.json_response({"ok": True})
 
     async def handle_target_preview(_request: web.Request) -> web.Response:
         data = engine.get_preview_bytes()
         if not data:
-            return web.Response(status=404, text="Sin preview")
+            return web.Response(status=404, text="No preview")
         return web.Response(body=data, content_type="image/jpeg")
 
     async def handle_auto(request: web.Request) -> web.Response:
         try:
             payload = await request.json()
         except Exception:
-            return web.json_response({"error": "JSON inválido"}, status=400)
+            return web.json_response({"error": "Invalid JSON"}, status=400)
         ok, msg = await navigator.set_enabled(bool(payload.get("enabled", False)))
         if not ok:
             return web.json_response({"error": msg}, status=400)
@@ -1972,7 +1889,7 @@ async def run_server(args: argparse.Namespace) -> None:
         try:
             payload = await request.json()
         except Exception:
-            return web.json_response({"error": "JSON inválido"}, status=400)
+            return web.json_response({"error": "Invalid JSON"}, status=400)
         cfg = navigator.update_config(payload)
         return web.json_response(cfg)
 
@@ -2031,7 +1948,7 @@ async def run_server(args: argparse.Namespace) -> None:
     await site_http.start()
 
     log.info("======================================================================")
-    log.info(" DARWIN-ROBOT • AUTÓNOMO POR ULTRASONIDOS + RECONOCIMIENTO FACIAL")
+    log.info(" DARWIN-ROBOT • ULTRASONIC AUTONOMOUS + FACE RECOGNITION")
     log.info(" • Web HTTP:   http://raspberrypi.local:%d", http_port)
 
     if not args.no_https:
@@ -2044,16 +1961,16 @@ async def run_server(args: argparse.Namespace) -> None:
                 await site_https.start()
                 log.info(" • Web HTTPS:  https://raspberrypi.local:%d", args.https_port)
             except Exception as exc:
-                log.warning(" • Aviso HTTPS: %s", exc)
+                log.warning(" • HTTPS notice: %s", exc)
 
-    log.info(" • mBot BLE:   %s", "DESACTIVADO (--no-ble)" if args.no_ble else CFG.mac)
-    log.info(" • Objetivo:   %s", engine.get_target_info()["name"] if engine.has_target() else "Sin foto (súbela en la web)")
+    log.info(" • mBot BLE:   %s", "DISABLED (--no-ble)" if args.no_ble else CFG.mac)
+    log.info(" • Target:     %s", engine.get_target_info()["name"] if engine.has_target() else "None (upload via web)")
     log.info("======================================================================")
 
     try:
         await stop_event.wait()
     finally:
-        log.info("[Shutdown] Deteniendo robot y subsistemas...")
+        log.info("[Shutdown] Stopping robot and subsystems...")
         await navigator.stop()
         driver.request_shutdown()
         tel_task.cancel()
@@ -2067,15 +1984,15 @@ async def run_server(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="mBot autónomo por ultrasonidos + reconocimiento facial objetivo")
-    parser.add_argument("--photo", type=str, default=None, help="Ruta a una foto inicial de la persona objetivo")
-    parser.add_argument("--name", type=str, default=None, help="Nombre opcional para la foto inicial")
-    parser.add_argument("--auto", action="store_true", help="Arranca la navegación autónoma automáticamente")
-    parser.add_argument("--camera", type=int, default=0, help="Índice de cámara V4L2 (default: 0)")
-    parser.add_argument("--port", type=int, default=CFG.http_port, help=f"Puerto HTTP (default: {CFG.http_port})")
-    parser.add_argument("--https-port", type=int, default=CFG.https_port, help=f"Puerto HTTPS (default: {CFG.https_port})")
-    parser.add_argument("--no-https", action="store_true", help="Desactiva servidor HTTPS")
-    parser.add_argument("--no-ble", action="store_true", help="Solo cámara + web sin conectar al mBot por BLE")
+    parser = argparse.ArgumentParser(description="Autonomous ultrasonic + target face tracking for mBot")
+    parser.add_argument("--photo", type=str, default=None, help="Path to an initial target person photo")
+    parser.add_argument("--name", type=str, default=None, help="Optional label for the initial photo")
+    parser.add_argument("--auto", action="store_true", help="Start autonomous navigation immediately")
+    parser.add_argument("--camera", type=int, default=0, help="V4L2 camera index (default: 0)")
+    parser.add_argument("--port", type=int, default=CFG.http_port, help=f"HTTP port (default: {CFG.http_port})")
+    parser.add_argument("--https-port", type=int, default=CFG.https_port, help=f"HTTPS port (default: {CFG.https_port})")
+    parser.add_argument("--no-https", action="store_true", help="Disable HTTPS server")
+    parser.add_argument("--no-ble", action="store_true", help="Run camera + web UI without BLE mBot connection")
     return parser.parse_args()
 
 

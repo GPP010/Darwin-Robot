@@ -1,20 +1,20 @@
-# Secretos y configuración local
+# Secrets and local configuration
 .env
 robot/.env
 *.key
 *.crt
 robot/certs/
 
-# Datos personales y grabaciones locales
+# Personal data and local recordings
 robot/target_face/
 robot/recordings/
 
-# Modelos pesados y binarios compilados (descargar aparte en la Raspberry Pi)
+# Large models and compiled binaries (download separately on the Raspberry Pi)
 robot/models/
 robot/piper/
 robot/whisper.cpp/
 
-# Python / sistema
+# Python / OS
 __pycache__/
 *.py[cod]
 *.pyc
